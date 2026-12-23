@@ -1,1 +1,24 @@
-# sound-studio
+# Sound Studio
+
+Build an engine sound for a quiet electric car, in the browser.
+
+- Ten engine layouts from V-twin to V12, with exhaust, turbo, pops and gearbox controls
+- Every sound is generated live by code. There are no recordings.
+- Share a sound as a link
+- **Live drive** uses the phone's GPS for speed and its motion sensor for the kick when you accelerate
+
+## How it works
+
+| Part | Job |
+|---|---|
+| `Engine` | Simulates each cylinder firing into an exhaust pipe, inside an AudioWorklet |
+| `Gearbox` | Turns road speed and throttle into rpm, gear changes and lift-off |
+| `Fusion` | Combines GPS (about once a second) with the motion sensor (about 60 times a second), and learns which way is forward |
+
+It is one file, `index.html`, with no build step. Live drive needs an HTTPS address.
+
+## Safety and privacy
+
+Set it up while parked. Speed and motion readings stay on the device.
+
+Prototype. Not affiliated with Tesla.
