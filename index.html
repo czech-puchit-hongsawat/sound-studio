@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Sound Studio</title>
-<meta name="claude:search" content="An engine sound builder for quiet electric cars. Pick a cylinder layout, shape the exhaust, turbo, pops and gearbox with sliders, then press an on-screen gas pedal to hear it rev through the gears. A large round tachometer and a drawing of the engine sit on a red field. Also known as a fake engine sound maker, exhaust sound simulator or car sound configurator.">
+<meta name="claude:search" content="A driving sound builder for quiet electric cars. Pick an engine or something odd like a spaceship, tuk-tuk, steam train or horse, shape it with sliders, then press an on-screen gas pedal to hear it rev through the gears. A large round tachometer and a drawing of the vehicle sit on a red field. Also known as a fake engine sound maker, exhaust sound simulator or car sound configurator.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Saira+Condensed:wght@600;700&family=Saira:wght@400;500;600&display=swap">
 <style>
@@ -51,7 +51,7 @@ input[type=text]{flex:1 1 180px;height:44px;border:1.5px solid var(--line);borde
 .stat{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:12px 0}
 .stat div{border-top:1.5px solid var(--line);padding-top:6px;font-size:14px;color:var(--mute)}
 .stat b{display:block;font:700 26px/1.1 "Saira Condensed",Saira,sans-serif;color:var(--ink)}
-.chk{display:inline-flex;gap:8px;align-items:center;min-height:44px}.chk input{width:20px;height:20px;accent-color:var(--hot)}
+.chk{display:inline-flex;gap:8px;align-items:center;min-height:44px}.chk input{flex:none;width:20px;height:20px;accent-color:var(--hot)}
 @media(max-width:820px){
 main{display:block}#stage{position:static;height:auto;padding:16px 16px 14px}
 #dial{height:min(74vw,340px)}#motor{height:92px}
@@ -75,6 +75,8 @@ main{display:block}#stage{position:static;height:auto;padding:16px 16px 14px}
 <section id="edit" aria-label="Build your sound">
   <h2>Start from an engine</h2>
   <div class="row pick" id="presets"></div>
+  <h2>Or drive something else</h2>
+  <div class="row pick" id="odd"></div>
   <h2>Try it</h2>
   <div class="row">
     <button class="solid" id="demo" aria-pressed="false">Play demo drive</button>
@@ -82,8 +84,10 @@ main{display:block}#stage{position:static;height:auto;padding:16px 16px 14px}
     <button class="out" id="unit">Show mph</button>
   </div>
   <p class="note">Hold Gas and slide your finger up for more throttle. On a keyboard, hold W for gas and S for brake.</p>
-  <h2>Cylinders</h2>
-  <div class="row pick" id="layouts"></div>
+  <label class="chk"><input type="checkbox" id="calm" checked><span>Go quiet when I cruise, come back when I accelerate</span></label><br>
+  <label class="chk"><input type="checkbox" id="shuf"><span>Surprise me with a new sound at every stop</span></label>
+  <div id="cylbox"><h2>Cylinders</h2>
+  <div class="row pick" id="layouts"></div></div>
   <h2>Shape the sound</h2>
   <div id="knobs"></div>
   <div class="row" style="margin-top:16px">
@@ -119,12 +123,18 @@ function engineDSP(){
     twin:[[0,0],[.4375,1]],i3:even(3).map(c=>[c[0],0]),i4:even(4).map(c=>[c[0],0]),i5:even(5).map(c=>[c[0],0]),
     i6:even(6).map(c=>[c[0],0]),f6:even(6),
     v8x:[0,1,1,0,1,0,0,1].map((b,i)=>[i/8,b]),v8f:even(8),
+    boat:[0,1,1,0,1,0,0,1].map((b,i)=>[i/8,b]),taxi:even(4).map(c=>[c[0],0]),tuk:even(2).map(c=>[c[0],0]),
     v10:even(10).map((c,i)=>[c[0]+(i%2?.012:0),c[1]]),v12:even(12)};
+  const PURE={space:1,jet:1,train:1,horse:1,pixel:1},HYB={boat:1,taxi:1,tuk:1},TAU=6.283185307;
+  // horse gaits: [up to km/h, strides a second, hoof beats within a stride]
+  const GAIT=[[9,.95,[0,.25,.5,.75]],[32,1.45,[0,.5]],[65,1.75,[0,.27,.45]],[999,2.4,[0,.13,.31,.44]]];
   class Engine{
     constructor(sr){this.sr=sr;this.rpm=0;this.tr=0;this.load=0;this.tl=0;this.ph=0;this.w=0;this.s=12345;
       this.d=[new Float32Array(8192),new Float32Array(8192)];this.r=[0,0];this.a=[0,0];this.b=[0,0];this.dc=[0,0];this.dx=[0,0];
       this.ba=0;this.bb=0;this.ia=0;this.ib=0;this.va=0;this.vb=0;this.spool=0;this.tp=0;this.wp=0;this.bov=0;this.bt=0;
-      this.fuel=0;this.pop=0;this.popk=.99;this.popb=0;this.vol=0;this.tv=0;this.gain=1;this.k=0;this.cut=1;this.fb=.6;this.cyl=[]}
+      this.fuel=0;this.pop=0;this.popk=.99;this.popb=0;this.vol=0;this.tv=0;this.gain=1;this.k=0;this.cut=1;this.fb=.6;this.cyl=[];
+      this.sp=0;this.tsp=0;this.vx=[];this.q1=0;this.q2=0;this.q3=0;this.q4=0;this.l1=0;this.l2=0;this.l3=0;this.l4=0;this.e1=0;this.e2=0;this.beat=0;this.n=0;
+      this.still=0;this.went=0;this.dist=0;this.mark=0;this.kickT=9;this.up=0;this.mute=false}
     rnd(){this.s=(Math.imul(this.s,1664525)+1013904223)|0;return this.s/2147483648}
     set(r){
       const f=FIRE[r.lay]||FIRE.v8x,q=r.rough/100;let h=77;const hr=()=>{h=(h*9301+49297)%233280;return h/116640-1};
@@ -133,8 +143,80 @@ function engineDSP(){
       const m=.55+r.depth/100*2.1,len=2*m/343*this.sr;this.len=[len,len*1.083];
       this.body=150-r.depth*.95;this.bodyg=.3+r.depth/100*1.1;
       this.open=r.open/100;this.rasp=r.rasp/100;this.intake=r.intake/100;this.turbo=r.turbo/100;this.whine=r.whine/100;this.pops=r.pops/100;
+      this.lay=r.lay;this.pure=!!PURE[r.lay];this.hyb=!!HYB[r.lay];this.pf=Math.pow(2,(50-r.depth)/40);this.fun=r.pops/100;if(this.pure||this.hyb)this.pops=r.lay==='tuk'?.4:0;
       this.red=r.red*100;this.fb=.5+.25*(1-this.open)}
     run(L,R,n){
+      this.sp+=(this.tsp-this.sp)*Math.min(1,n/this.sr/.08);
+      if(this.pure)this.world(L,R,n);else this.motor(L,R,n);
+      if(this.hyb)this.over(L,R,n);
+      if(!this.mute){this.events(n/this.sr);this.fx(L,R,n)}}
+    /* one-shot sounds: f0 glides to f1, k: 0 sine 1 square 2 reed 3 noise, e: 0 plucked 1 held, w: wobble */
+    say(o){if(this.fun>0&&this.vx.length<14)this.vx.push(Object.assign({t:-(o.at||0),d:.2,f0:440,k:0,a:.3,e:0,w:0,p:0,x:0,y:0},o,{f1:o.f1||o.f0}))}
+    events(dt){
+      const v=this.sp,ld=this.tl,S=o=>this.say(o),w=this.lay;this.dist+=v*dt;this.kickT+=dt;
+      const horn=(f,at,d,k)=>{S({f0:f,k,d,at,a:.2,e:1});S({f0:f*1.26,k,d,at,a:.16,e:1})};
+      if(v<.3&&ld<.05){this.still+=dt;if(this.went>150&&this.still>.4){this.went=0;
+          if(w==='taxi'){S({f0:2100,d:.5,a:.22});S({f0:2800,d:.7,a:.2,at:.12})}
+          if(w==='jet'){S({f0:587,d:1,a:.2});S({f0:466,d:1.3,a:.2,at:.45})}
+          if(w==='horse')S({k:3,f0:700,f1:350,d:.45,a:.5,e:1,w:.3});
+          if(w==='train')S({k:3,f0:2600,f1:1500,d:1.6,a:.35,e:1})}}
+      else{this.went+=v*dt;if(ld>.25){if(this.still>1){
+          if(w==='tuk'){horn(415,0,.11,2);horn(415,.18,.2,2)}
+          if(w==='train')[1,1.19,1.41,1.68].forEach(m=>{S({f0:392*m*.97,f1:392*m,k:2,d:.5,a:.1,e:1,w:.02});S({f0:392*m,k:2,d:1.3,a:.1,at:.62,e:1,w:.02})});
+          if(w==='horse')S({f0:1150,f1:480,k:2,d:1.15,a:.24,e:1,w:.16});
+          if(w==='space')[330,440,660].forEach((f,i)=>S({f0:f,k:0,d:.14,at:i*.13,a:.22,e:1}));
+          if(w==='jet'){S({f0:587,d:1,a:.2});S({f0:466,d:1.3,a:.2,at:.45})}
+          if(w==='boat')horn(185,0,.7,2);
+          if(w==='pixel')[262,330,392,523].forEach((f,i)=>S({f0:f,k:1,d:.09,at:i*.09,a:.12,e:1}))}this.still=0}}
+      if(ld>.78&&!this.up&&this.kickT>4){this.up=1;this.kickT=0;
+        if(w==='space')S({f0:180,f1:1500,d:.8,a:.16,e:1,w:.05});if(w==='pixel')S({f0:220,f1:1320,k:1,d:.35,a:.1,e:1})}
+      else if(ld<.12&&this.up){this.up=0;if(w==='space')S({f0:900,f1:120,d:.9,a:.2,e:1,w:.04});if(w==='pixel')S({f0:700,f1:110,k:1,d:.3,a:.1,e:1})}
+      const every=w==='taxi'?100:w==='pixel'?250:w==='boat'?55:0;
+      if(every&&this.dist-this.mark>every){this.mark=this.dist;
+        if(w==='taxi'){S({k:3,f0:3200,d:.03,a:.5});S({f0:1250,k:1,d:.05,a:.07,at:.04,e:1})}
+        if(w==='pixel')[1047,1319,1568].forEach((f,i)=>S({f0:f,k:1,d:.07,at:i*.06,a:.08,e:1}));
+        if(w==='boat')S({k:3,f0:420,f1:160,d:.4,a:.8})}}
+    fx(L,R,n){const sr=this.sr,g=this.vol*Math.min(1,this.fun*1.6);
+      for(const o of this.vx)for(let i=0;i<n;i++){o.t+=1/sr;if(o.t<0)continue;if(o.t>=o.d)break;
+        const u=o.t/o.d,f=o.f0*Math.pow(o.f1/o.f0,u)*(1+o.w*Math.sin(TAU*(o.w>.1?11:6)*o.t));let z;
+        if(o.k===3){const c=2*Math.sin(Math.PI*Math.min(f,sr/7)/sr);o.y+=c*o.x;o.x+=c*(this.rnd()-o.y-.6*o.x);z=o.x*1.6}
+        else{o.p+=f/sr;if(o.p>1)o.p-=1;const a=TAU*o.p;z=o.k===0?Math.sin(a)+.2*Math.sin(3*a):o.k===1?(o.p<.5?.8:-.8):Math.sin(a)+.55*Math.sin(2*a)+.4*Math.sin(3*a)+.22*Math.sin(4*a)+.12*Math.sin(5*a)}
+        z*=o.a*g*Math.min(1,o.t*200)*(o.e?Math.min(1,(1-u)*7):Math.exp(-u*5));L[i]=Math.tanh(L[i]+z);R[i]=Math.tanh(R[i]+z)}
+      this.vx=this.vx.filter(o=>o.t<o.d)}
+    over(L,R,n){const sr=this.sr,G=this.gain*this.vol,v=this.sp,w=this.lay,c1=2*Math.sin(Math.PI*(w==='boat'?500+v*30:2600)/sr);
+      for(let i=0;i<n;i++){const nz=this.rnd();
+        if(w==='boat'){this.l3+=(nz-this.l3)*.0011;this.q1+=c1*this.q2;this.q2+=c1*(nz-this.q1-1.1*this.q2);
+          const b=Math.max(.25,1+this.l3*38*(1-this.load*.6)),h=this.q2*(.03+Math.min(1,v/22)*.3)*G*.6;L[i]=Math.tanh((L[i]*b+h)*.8);R[i]=Math.tanh((R[i]*b+h*.8)*.8)}
+        else if(w==='taxi'){const p=(this.ph*4)%1;if(p<this.e2)this.e1=.7+.6*Math.abs(this.rnd());this.e2=p;this.e1*=1-1/(sr*.004);
+          this.q1+=c1*this.q2;this.q2+=c1*(nz*this.e1-this.q1-.5*this.q2);const h=this.q2*(.5+this.load*.3)*G*(.6+this.open);L[i]+=h;R[i]+=h}}}
+    world(L,R,n){const sr=this.sr,w=this.lay,v=this.sp,pf=this.pf,G=this.gain*this.vol,op=this.open,kr=1-Math.exp(-1/(sr*.03)),kl=1-Math.exp(-1/(sr*.06));
+      const bp=(f,q,x,a,b)=>{const c=2*Math.sin(Math.PI*Math.min(f,sr/7)/sr);this[a]+=c*this[b];this[b]+=c*(x-this[a]-q*this[b]);return this[b]};
+      let gait=GAIT[0];if(w==='horse')gait=GAIT.find(g=>v*3.6<g[0]);
+      for(let i=0;i<n;i++){this.vol+=(this.tv-this.vol)*.0004;this.load+=(this.tl-this.load)*kl;this.rpm+=(this.tr-this.rpm)*kr;
+        const ld=this.load,nz=this.rnd();let a=0,b=0;this.bt+=1/sr;if(this.bt>1000)this.bt=0;
+        if(w==='space'){const f=(46+v*2.3+ld*14)*pf,st=(k,r)=>{this[k]+=f*r/sr;if(this[k]>1)this[k]-=1;return this[k]};
+          const s1=st('q1',1)*2-1,s2=st('q2',1.009)*2-1,s3=st('q3',.5)*2-1,c=1-Math.exp(-TAU*(160+op*900+ld*(700+op*2600))/sr);
+          this.l1+=(s1+s3*.8-this.l1)*c;this.l2+=(this.l1-this.l2)*c;this.l3+=(s2+s3*.8-this.l3)*c;this.l4+=(this.l3-this.l4)*c;
+          st('q4',1);const m=TAU*this.q4,sh=Math.sin(6*m+2.2*Math.sin(m+Math.sin(TAU*.3*this.bt)))*(.06+.16*ld)*(.7+.3*Math.sin(TAU*5*this.bt));
+          const wh=bp(380+v*34,.5,nz,'va','vb')*(.05+.28*ld),am=.28+.72*ld;a=(this.l2+sh+wh)*am;b=(this.l4+sh+wh)*am}
+        else if(w==='jet'){const t=.16+.5*ld+Math.min(.34,v/110);this.spool+=(t-this.spool)/(sr*(t>this.spool?1.1:1.7));const q=this.spool,f=(500+q*3300)*pf,inc=(k,r)=>{this[k]+=f*r/sr;if(this[k]>1)this[k]-=1;return Math.sin(TAU*this[k])};
+          const wn=(inc('q1',1)+.5*inc('q2',1.493)+.3*inc('q3',2.01))*(.05+.06*q)*(.4+op),c=1-Math.exp(-TAU*(120+q*1500*(.4+op)+ld*900)/sr);
+          this.l1+=(nz-this.l1)*c;this.l2+=(this.l1-this.l2)*c;this.l3+=(this.rnd()-this.l3)*.012;const rr=this.l2*(.35+q*1.1)+this.l3*(1+3*ld);a=rr+wn;b=this.l1*.3*(.3+q)+rr*.8+wn}
+        else if(w==='train'){const hz=v<.4?0:Math.min(12,.95*Math.pow(v,.72));this.beat+=hz/sr;if(this.beat>=1){this.beat-=1;this.n=(this.n+1)%4;this.e1=(this.n?.75:1.1)*(.55+.45*ld)}
+          this.e1*=1-1/(sr*Math.max(.03,.13-hz*.008));this.e2+=v/sr;const j=this.e2%24;if(j<.0+v/sr||(j>2.2&&j<2.2+v/sr))this.l4=.8;this.l4*=1-1/(sr*.018);
+          const ch=bp((300+op*600)*pf,.8,nz*this.e1,'va','vb'),lo=bp(95*pf,.5,nz*this.e1,'q1','q2');this.l1+=(nz-this.l1)*.35;
+          a=ch*1.1+lo*1.4+(nz-this.l1)*(.02+op*.03)+bp(900,.25,nz*this.l4,'q3','q4')*.35;b=a}
+        else if(w==='horse'){const hz=v<.25&&ld<.05?0:gait[1]*(.85+.15*Math.min(1,v*3.6/gait[0]));const p0=this.beat;this.beat=(this.beat+hz/sr)%1;
+          for(let k=0;k<gait[2].length;k++){const o=gait[2][k]+.02;if(hz&&p0<o&&this.beat>=o){this.e1=(k===0?1:.8)*(.65+.35*ld)*(1+this.rnd()*.15);this.e2=0;this.l4=(620+(k%2)*150+this.rnd()*50)*pf;this.n=k%2}}
+          this.e2+=1/sr;const e=this.e1*Math.exp(-this.e2/.028),t=this.e1*Math.exp(-this.e2/.05);this.q1+=this.l4*(1-.25*Math.min(1,this.e2*14))/sr;if(this.q1>1)this.q1-=1;
+          const cl=(Math.sin(TAU*this.q1)+.35*Math.sin(TAU*this.q1*2.7))*e*(.5+op)+bp(1500,.6,nz*e,'va','vb')*.6*op+bp(110,.5,nz*t,'q3','q4')*1.6;
+          this.l1+=(nz-this.l1)*.05;const wind=this.l1*Math.min(1,v/25)*.12;a=cl*(this.n?.75:1)+wind;b=cl*(this.n?1:.75)+wind}
+        else if(w==='pixel'){this.e1+=1/sr;if(this.e1>=.07){this.e1=0;this.n=(this.n+1)%4;const q=Math.round(12*Math.log2(.25+1.75*this.rpm/this.red));this.l3=110*pf*Math.pow(2,(q+[0,12,7,12][this.n]*(ld>.05?1:0))/12)}
+          this.q1+=(this.l3||110)/sr;if(this.q1>1)this.q1-=1;this.q2+=(this.l3||110)*.5/sr;if(this.q2>1)this.q2-=1;
+          if((this.k=(this.k+1)%4)===0){const z=(this.q1<(ld>.4?.25:.5)?.5:-.5)+(this.q2<.5?.4:-.4)+(nz>0?.12:-.12)*ld;this.l1=Math.round(z*(.28+.72*ld)*12)/12}
+          this.l2+=(this.l1-this.l2)*(.12+op*.6);a=b=this.l2}
+        L[i]=Math.tanh(a*G);R[i]=Math.tanh(b*G)}}
+    motor(L,R,n){
       const sr=this.sr,kr=1-Math.exp(-1/(sr*.018)),kl=1-Math.exp(-1/(sr*.03)),cyl=this.cyl,W=.22;
       for(let i=0;i<n;i++){
         this.rpm+=(this.tr-this.rpm)*kr;this.load+=(this.tl-this.load)*kl;this.vol+=(this.tv-this.vol)*.0004;
@@ -180,8 +262,8 @@ function engineDSP(){
   return Engine}
 const Engine=engineDSP();
 /* Same loudness for every recipe: render a moment at full load and measure it. */
-function levelFor(r,sr){const e=new Engine(sr);e.set(r);e.rpm=e.tr=r.red*60;e.load=e.tl=1;e.vol=e.tv=1;e.gain=.02;
-  const n=sr*.3|0,L=new Float32Array(n),R=new Float32Array(n);e.run(L,R,n);let s=0;for(let i=n>>1;i<n;i++)s+=L[i]*L[i];
+function levelFor(r,sr){const e=new Engine(sr);e.set(r);e.mute=true;e.sp=e.tsp=20;e.spool=.8;e.rpm=e.tr=r.red*60;e.load=e.tl=1;e.vol=e.tv=1;e.gain=.02;
+  const n=sr*(e.pure?.9:.3)|0,L=new Float32Array(n),R=new Float32Array(n);e.run(L,R,n);let s=0;for(let i=n>>1;i<n;i++)s+=L[i]*L[i];
   return Math.min(6,.02*.24/Math.sqrt(s/(n>>1)+1e-12))}
 
 /* ---------- 2. Virtual gearbox: road speed and load in, rpm and gear out ---------- */
@@ -242,7 +324,11 @@ class Fusion{
     return{v:this.v,load:need<=.05?0:Math.min(1,Math.pow(need/can,.8))}}
 }
 /* ---------- 5. Recipes and share codes ---------- */
-const LAY=[['twin','V-twin',2],['i3','Inline 3',3],['i4','Inline 4',4],['i5','Inline 5',5],['i6','Inline 6',6],['f6','Flat 6',6],['v8x','V8 rumble',8],['v8f','V8 racing',8],['v10','V10',10],['v12','V12',12]];
+const LAY=[['twin','V-twin',2],['i3','Inline 3',3],['i4','Inline 4',4],['i5','Inline 5',5],['i6','Inline 6',6],['f6','Flat 6',6],['v8x','V8 rumble',8],['v8f','V8 racing',8],['v10','V10',10],['v12','V12',12],
+ ['space','Spaceship',0,'warp','Glides and hums, no gears. Kick it for a power-up.'],['boat','Speedboat',0,'','Burbles, splashes, and slaps the waves.'],['taxi','Old taxi',0,'','Diesel clatter. The meter ticks every 100 m.'],
+ ['tuk','Tuk-tuk',0,'','Buzzes along and honks when it sets off.'],['train','Steam train',0,'steam','Chuffs with your speed. Whistles when it departs.'],['horse','Horse',0,'horsepower','Walks, trots, canters and gallops with your speed.'],
+ ['jet','Jet plane',0,'thrust','Slow turbine build-up, with a cabin chime.'],['pixel','8-bit racer',0,'','Bleeps through the gears. A bonus every 250 m.']];
+const isW=r=>LAY.findIndex(l=>l[0]===r.lay)>9;
 const KEYS=['depth','open','rasp','rough','intake','turbo','whine','pops','gears','red','idle'];
 const LIM={gears:[1,10],red:[45,120],idle:[10,26]};
 const mk=(name,lay,...v)=>Object.assign({name,lay},Object.fromEntries(KEYS.map((k,i)=>[k,v[i]])));
@@ -252,6 +338,10 @@ const PRE=[
  mk('Velvet V12','v12',38,66,30,10,40,0,0,20,7,85,17),mk('Boxer Six','f6',34,74,58,24,55,0,0,30,7,88,18),
  mk('Rally Five','i5',42,70,62,34,35,80,0,70,6,72,17),mk('Night Six','i6',50,62,42,18,30,65,0,60,6,72,15),
  mk('Hot Hatch','i4',44,60,55,26,45,70,0,85,6,70,17),mk('Lazy Twin','twin',80,62,40,70,20,0,0,40,5,55,18)];
+const ODD=[
+ mk('Star Cruiser','space',55,55,0,0,0,0,0,70,1,80,12),mk('Bay Runner','boat',82,38,40,70,10,0,0,65,3,55,14),mk('Old Town Taxi','taxi',58,46,45,40,20,0,0,70,5,48,15),
+ mk('Midnight Tuk-Tuk','tuk',22,74,70,60,20,0,0,70,4,62,22),mk('Steam Express','train',50,50,0,0,0,0,0,70,1,80,12),mk('Runaway Horse','horse',50,50,0,0,0,0,0,65,1,80,12),
+ mk('Runway Jet','jet',50,50,0,0,0,0,0,60,1,80,12),mk('Pixel Racer','pixel',50,55,0,0,0,0,0,60,5,80,12)];
 const enc=r=>'s1-'+[LAY.findIndex(l=>l[0]===r.lay),...KEYS.map(k=>r[k])].map(v=>v.toString(36).padStart(2,'0')).join('')+'-'+[...new TextEncoder().encode(r.name)].map(b=>b.toString(16).padStart(2,'0')).join('');
 function dec(s){const m=/s1-([0-9a-z]{24})-?([0-9a-f]*)/.exec(String(s));if(!m)return null;
   const v=m[1].match(/../g).map(x=>parseInt(x,36)),l=LAY[v[0]];if(!l)return null;let name='';
@@ -274,7 +364,7 @@ let ctx,node,post=()=>{},t0=0;
 async function audio(){
   if(ctx){if(ctx.state!=='running')await ctx.resume();return}
   session();ctx=new (window.AudioContext||window.webkitAudioContext)({latencyHint:'interactive'});ctx.resume();
-  const apply=(e,m)=>{if(m.r){e.set(m.r);e.gain=m.g}if('v'in m)e.tv=m.v;if('rpm'in m){e.tr=m.rpm;e.tl=m.load}};
+  const apply=(e,m)=>{if(m.r){e.set(m.r);e.gain=m.g}if('v'in m)e.tv=m.v;if('rpm'in m){e.tr=m.rpm;e.tl=m.load;e.tsp=m.sp}};
   try{
     const src=`const E=(${engineDSP})(),A=${apply};registerProcessor('engine',class extends AudioWorkletProcessor{constructor(){super();this.e=new E(sampleRate);this.port.onmessage=m=>A(this.e,m.data)}process(i,o){const c=o[0];if(this.e.cyl.length)this.e.run(c[0],c[1]||c[0],c[0].length);return true}})`;
     const u=URL.createObjectURL(new Blob([src],{type:'text/javascript'}));await ctx.audioWorklet.addModule(u);
@@ -286,8 +376,8 @@ async function audio(){
 function session(){try{if(navigator.audioSession)navigator.audioSession.type=$('mix').checked?'ambient':'playback'}catch(e){}}
 let st=0;function send(){clearTimeout(st);st=setTimeout(()=>{if(ctx)post({r:{...R},g:levelFor(R,ctx.sampleRate)*vol/80})},ctx?40:0)}
 async function power(v){on=v;$('power').setAttribute('aria-pressed',v);$('power').firstElementChild.textContent=v?'Stop engine':'Start engine';
-  if(v){try{await audio()}catch(e){say('This browser could not start audio.')}box.rpm=Math.max(box.rpm,R.idle*50*1.9);post({v:1})}
-  else{post({v:0});stopDemo();if(live)stopLive()}}
+  if(v){try{await audio()}catch(e){say('This browser could not start audio.')}box.rpm=Math.max(box.rpm,R.idle*50*1.9);}
+  else{stopDemo();if(live)stopLive()}}
 
 /* drawing */
 const A0=-125,A1=125,pt=(a,r)=>{a=(a-90)*Math.PI/180;return[200+r*Math.cos(a),200+r*Math.sin(a)]};
@@ -296,12 +386,23 @@ let max=8;
 function dial(){max=Math.ceil(R.red/10+.6);const at=k=>A0+(A1-A0)*k/max;let h=`<circle cx="200" cy="206" r="188" fill="#000" opacity=".22"/><circle cx="200" cy="200" r="188" fill="var(--dial)"/><circle cx="200" cy="200" r="184" fill="none" stroke="var(--num)" stroke-width="2" opacity=".25"/><path d="${arc(at(R.red/10),A1,164)}" fill="none" stroke="var(--hot)" stroke-width="16"/>`;
   for(let i=0;i<=max*5;i++){const a=at(i/5),big=i%5===0,p=pt(a,172),q=pt(a,big?148:161);h+=`<path d="M${p}L${q}" stroke="var(--num)" stroke-width="${big?4:1.6}"/>`;
     if(big){const t=pt(a,max>10?126:124);h+=`<text x="${t[0]}" y="${t[1]+10}" text-anchor="middle" font-size="${max>10?27:31}" fill="${i/5>=R.red/10?'var(--hot)':'var(--num)'}">${i/5}</text>`}}
-  h+=`<text x="200" y="146" text-anchor="middle" font-size="15" fill="var(--num)" opacity=".7" style="font-weight:600">×1000 rpm</text>
+  h+=`<text x="200" y="146" text-anchor="middle" font-size="15" fill="var(--num)" opacity=".7" style="font-weight:600">${LAY.find(l=>l[0]===R.lay)[3]||'×1000 rpm'}</text>
   <g id="needle"><path d="M195 226 198 40h4l3 186z" fill="var(--hot)"/></g><circle cx="200" cy="200" r="17" fill="var(--num)"/>
   <text id="gear" x="200" y="288" text-anchor="middle" font-size="64" fill="var(--num)"></text><text id="spd" x="200" y="336" text-anchor="middle" font-size="36" fill="var(--num)"></text><text id="un" x="200" y="357" text-anchor="middle" font-size="17" fill="var(--num)" opacity=".75"></text>`;
   $('dial').innerHTML=h}
 let pots=[];
-function motor(){const l=LAY.find(x=>x[0]===R.lay),n=l[2],vee=/^[vf]|twin/.test(l[0]),per=vee?n/2:n,rad=Math.min(21,150/per+6),gap=Math.min(56,330/per),x0=60;
+const W='fill="#fff"',D='fill="var(--deep)"',P='fill="#e9b7bd"',Y='fill="var(--fire)"',wheel=(x,y,r)=>`<circle cx="${x}" cy="${y}" r="${r}" fill="#191214"/><circle cx="${x}" cy="${y}" r="${r*.5}" ${P}/>`;
+const PIC={
+space:`<g id="bob"><path id="flame" d="M280 96h80l28 50H252z" ${Y} opacity=".5"/><path d="M262 60a58 46 0 0 1 116 0z" ${P}/><path d="M286 52a36 28 0 0 1 24-22" stroke="#fff" stroke-width="5" fill="none"/><ellipse cx="320" cy="72" rx="142" ry="27" ${W}/><path d="M180 78a142 27 0 0 0 280 0 142 20 0 0 1-280 0z" ${P}/>${[220,270,320,370,420].map(x=>`<circle cx="${x}" cy="76" r="7" ${D}/>`).join('')}</g>`,
+boat:`<path d="M60 128q30-14 60 0t60 0 60 0 60 0 60 0 60 0 60 0 60 0v22H60z" ${P}/><g id="bob"><path id="flame" d="M178 118l-86-26 34 34z" ${W} opacity=".6"/><path d="M170 82h330q-34 46-84 46H196z" ${W}/><path d="M178 104h298l-12 10H184z" fill="var(--hot)"/><path d="M300 82l34-34h26l-14 34z" ${P}/><path d="M176 74h26v44h-26z" ${D}/></g>`,
+taxi:`<g id="bob"><path d="M284 22h72v18h-72z" ${W}/><text x="320" y="36" text-anchor="middle" font-size="16" fill="#191214">TAXI</text><path d="M236 78l30-38h112l38 38z" ${W}/><path d="M252 76l20-28h42v28zM324 48h48l26 28h-74z" ${D}/><path d="M176 78h280q22 4 22 24v18H170V88z" ${Y}/><path d="M170 98h308" stroke="#191214" stroke-width="8" stroke-dasharray="10 10"/><circle cx="468" cy="92" r="7" ${W}/></g>${wheel(236,122,21)}${wheel(410,122,21)}<ellipse id="flame" cx="148" cy="118" rx="18" ry="8" ${P}/>`,
+tuk:`<g id="bob"><path d="M214 28h196q22 0 28 16H206z" ${Y}/><path d="M222 44h8v44h-8zM322 44h7v44h-7zM408 44l26 44h-9l-26-44z" ${W}/><path d="M206 84h122l14 18h62l22-22 26 30v10H206z" ${W}/><path d="M206 104h246v8H206z" fill="var(--hot)"/><path d="M236 62h60v24h-60z" ${D}/><circle cx="440" cy="92" r="8" ${Y}/></g>${wheel(248,124,18)}${wheel(424,124,18)}<ellipse id="flame" cx="184" cy="114" rx="16" ry="8" ${P}/>`,
+train:`<g id="flame"><circle cx="410" cy="16" r="13" ${W}/><circle cx="384" cy="12" r="10" ${P}/><circle cx="360" cy="14" r="7" ${P}/></g><g id="bob"><path d="M196 34h84v78h-84z" ${W}/><path d="M188 26h100v10H188z" ${P}/><path d="M210 50h52v28h-52z" ${D}/><path d="M280 58h160q14 0 14 26v28H280z" ${W}/><path d="M402 30h22v28h-22zM330 44h26v14h-26z" ${P}/><path d="M454 112l32 20h-40z" fill="var(--hot)"/></g>${wheel(228,122,20)}${wheel(282,122,20)}${wheel(336,122,20)}${wheel(394,128,13)}${wheel(428,128,13)}<path id="rod" d="M228 122H336" stroke="#fff" stroke-width="6"/>`,
+horse:[150,264,378,492].map((x,i)=>`<g transform="translate(${x} 76)"><path class="hf" d="M-22 44C-46 4-34-40 0-40S46 4 22 44" fill="none" stroke="#fff" stroke-width="17" stroke-linecap="round"/><path d="M-31 14v.1M-33-8v.1M-22-27v.1M31 14v.1M33-8v.1M22-27v.1" stroke="var(--deep)" stroke-width="6" stroke-linecap="round"/></g>`).join(''),
+jet:`<g id="bob"><path id="flame" d="M168 78l-74 12 74 14z" ${Y}/><path d="M176 62l-26-46h34l44 46z" ${P}/><path d="M166 90q0-28 40-28h230q58 6 74 30-20 18-74 18H206q-40 0-40-20z" ${W}/><path d="M292 92h84l-86 50h-34z" ${P}/><path d="M452 68q26 4 38 16h-42z" ${D}/>${[236,262,288,314,340,366,392,418].map(x=>`<rect x="${x}" y="74" width="11" height="11" rx="4" ${D}/>`).join('')}</g>`,
+pixel:`<g id="bob">${['....wwwww.......','...wddwddw......','..wdddwdddw.....','wwwwwwwwwwwwwww.','wyywwwwwwwwwwyyw','wwwwwwwwwwwwwwww','..kkk......kkk..','..kpk......kpk..'].map((r,y)=>[...r].map((c,x)=>c==='.'?'':`<rect x="${192+x*16}" y="${8+y*16}" width="16.4" height="16.4" ${{w:W,d:D,y:Y,k:'fill="#191214"',p:P}[c]}/>`).join('')).join('')}</g><g id="flame" ${Y}><path d="M160 88h16v16h-16zM128 104h16v16h-16zM144 72h16v16h-16z"/></g>`};
+function motor(){if(isW(R)){pots=[];$('motor').innerHTML=PIC[R.lay];$('motor').setAttribute('aria-label',LAY.find(x=>x[0]===R.lay)[1]);return}
+  $('motor').setAttribute('aria-label','Engine layout seen from above');const l=LAY.find(x=>x[0]===R.lay),n=l[2],vee=/^[vf]|twin/.test(l[0]),per=vee?n/2:n,rad=Math.min(21,150/per+6),gap=Math.min(56,330/per),x0=60;
   let h='',tubes='';pots=[];const rows=vee?[44,106]:[75],w=gap*per+26;
   rows.forEach((y,b)=>{const col=y,ex=x0+w+60;
     for(let i=0;i<per;i++){const x=x0+gap*(i+.5)+(vee&&b?gap*.18:0),out=vee?(b?y+32:y-32):y+42;
@@ -318,23 +419,29 @@ const btn=(t,f)=>{const b=document.createElement('button');b.textContent=t;b.onc
 const keep=()=>{undo.push({...R});if(undo.length>60)undo.shift();$('undo').disabled=false};
 function use(r,k=true){if(k)keep();R={...r};all()}
 PRE.forEach(p=>$('presets').append(btn(p.name,()=>use(p))));
-LAY.forEach(l=>$('layouts').append(btn(l[1],()=>use({...R,lay:l[0]}))));
+ODD.forEach(p=>$('odd').append(btn(LAY.find(l=>l[0]===p.lay)[1],()=>use(p))));
+LAY.slice(0,10).forEach(l=>$('layouts').append(btn(l[1],()=>use({...R,lay:l[0]}))));
 [...KN,['vol','Volume','Low','High']].forEach(([k,n,a,b])=>{const l=document.createElement('label'),[lo,hi]=LIM[k]||[0,100];l.className='kn';
-  l.innerHTML=`<span><b>${n}</b><small id="o-${k}"></small></span><input type="range" id="k-${k}" min="${lo}" max="${hi}">`;$('knobs').append(l);
+  l.innerHTML=`<span><b id="n-${k}">${n}</b><small id="o-${k}"></small></span><input type="range" id="k-${k}" min="${lo}" max="${hi}">`;$('knobs').append(l);
   const e=l.lastElementChild;let before;const grab=()=>before??=({...R});
   e.oninput=()=>{if(k==='vol'){vol=+e.value;lab();send();return}grab();R[k]=+e.value;all(true)};
   e.onchange=()=>{if(before){const now=R;R=before;keep();R=now;before=null}}});
-function lab(){for(const[k,,a,b]of[...KN,['vol','','Low','High']]){const v=k==='vol'?vol:R[k];$('k-'+k).value=v;
+const WN={depth:['Pitch','High','Low'],open:['Brightness','Soft','Bright'],pops:['Extras','Off','Lots']};
+function lab(){const odd=isW(R),gears=R.gears>1;for(let[k,nm,a,b]of[...KN,['vol','Volume','Low','High']]){
+  if(odd&&WN[k])[nm,a,b]=WN[k];$('n-'+k).textContent=nm;
+  $('k-'+k).parentElement.hidden=odd&&!(k in WN||k==='vol'||gears&&(k==='gears'||k==='red'||k==='rasp'&&R.lay!=='pixel'));
+  const v=k==='vol'?vol:R[k];$('k-'+k).value=v;
   $('o-'+k).textContent=k==='gears'?v:k==='red'?(v*100).toLocaleString('en')+' rpm':k==='idle'?v*50+' rpm':v<34?(a==='Off'&&v?'A little':a):v>66?b:'Medium'}}
 let shape='';
-function all(){box.set(R);lab();send();$('title').textContent=R.name;$('sub').textContent=`${LAY.find(l=>l[0]===R.lay)[1]}, ${R.gears===1?'single gear':R.gears+' gears'}, redline ${(R.red*100).toLocaleString('en')} rpm`;
+function all(){box.set(R);lab();send();$('title').textContent=R.name;$('cylbox').hidden=isW(R);$('sub').textContent=isW(R)?LAY.find(l=>l[0]===R.lay)[4]:`${LAY.find(l=>l[0]===R.lay)[1]}, ${R.gears===1?'single gear':R.gears+' gears'}, redline ${(R.red*100).toLocaleString('en')} rpm`;
   if(document.activeElement!==$('name'))$('name').value=R.name;
-  const s=[R.red].join(),m=[R.lay,R.open,R.turbo,R.whine].join();if(shape!==s+m){shape=s+m;dial();motor()}
+  const s=[R.red,isW(R)&&R.lay].join(),m=[R.lay,R.open,R.turbo,R.whine].join();if(shape!==s+m){shape=s+m;dial();motor()}
   [...$('layouts').children].forEach((b,i)=>b.setAttribute('aria-pressed',LAY[i][0]===R.lay));
   [...$('presets').children].forEach((b,i)=>b.setAttribute('aria-pressed',enc(PRE[i])===enc(R)));
+  [...$('odd').children].forEach((b,i)=>b.setAttribute('aria-pressed',ODD[i].lay===R.lay));
   store.set('ss-last',enc(R))}
 $('undo').onclick=()=>{if(undo.length)R=undo.pop();$('undo').disabled=!undo.length;all()};
-$('random').onclick=()=>{const q=(a,b)=>Math.round(a+Math.random()*(b-a)),may=p=>Math.random()<p?q(35,95):0,W1=['Midnight','Copper','Wild','Lunar','Velvet','Thunder','Rapid','Rusty'],W2=['Comet','Howler','Badger','Rocket','Tiger','Baron','Hornet','Express'];
+$('random').onclick=()=>{if(Math.random()<.3)return use(ODD[Math.random()*ODD.length|0]);const q=(a,b)=>Math.round(a+Math.random()*(b-a)),may=p=>Math.random()<p?q(35,95):0,W1=['Midnight','Copper','Wild','Lunar','Velvet','Thunder','Rapid','Rusty'],W2=['Comet','Howler','Badger','Rocket','Tiger','Baron','Hornet','Express'];
   use({name:W1[q(0,7)]+' '+W2[q(0,7)],lay:LAY[q(0,9)][0],depth:q(10,95),open:q(40,95),rasp:q(10,80),rough:q(5,70),intake:q(0,70),turbo:may(.45),whine:may(.25),pops:may(.7),gears:q(4,8),red:q(55,105),idle:q(13,20)})};
 $('name').oninput=()=>{R.name=$('name').value.trim()||'My engine';$('title').textContent=R.name;store.set('ss-last',enc(R))};
 let sayT;function say(t){$('say').textContent=t;clearTimeout(sayT);sayT=setTimeout(()=>$('say').textContent='',9000)}
@@ -396,19 +503,31 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden){if(ctx&&o
 window.SoundStudio={feed(d){ext={v:Math.max(0,+d.speedKmh||0)/3.6,load:Math.max(0,Math.min(1,+d.load||0)),t:now()}},load(c){const r=dec(c);if(r)use(r);return!!r},start:()=>power(true),stop:()=>power(false)};
 
 /* loop */
-let prev=performance.now(),vp=0,shown='';
+let prev=performance.now(),vp=0,shown='',calm=1,easy=0,av=0,lv=0,trip=0,halt=0;
+$('calm').checked=store.get('ss-calm',true)!==false;$('calm').onchange=()=>store.set('ss-calm',$('calm').checked);
+$('shuf').checked=store.get('ss-shuf',false)===true;$('shuf').onchange=()=>store.set('ss-shuf',$('shuf').checked);
+const pool=()=>[...PRE,...ODD,...cars.map(dec).filter(Boolean)].filter(r=>enc(r)!==enc(R));
+/* Steady speed or a long stop turns the sound down; any push brings it straight back. */
+function ease(dt,v,load,free){av+=((v-lv)/dt-av)*(1-Math.exp(-dt/.5));lv=v;easy=!free&&Math.abs(av)<.4&&load<.55?easy+dt:0;
+  const t=$('calm').checked&&easy>5?.22:1;calm+=(t-calm)*(1-Math.exp(-dt/(t<calm?1.8:.12)));
+  trip+=v*dt;halt=v<.3&&load<.05?halt+dt:0;if($('shuf').checked&&halt>2&&trip>150){trip=0;const p=pool();R={...p[Math.random()*p.length|0]};all()}}
 setInterval(()=>{const t=performance.now(),dt=Math.min(.1,(t-prev)/1000);prev=t;if(!dt)return;
   if(demo){demo+=dt;if(demo>36)demo=.001;let i=0;while(LAP[i+1]&&LAP[i+1][0]<demo)i++;gas+=(LAP[i][1]-gas)*Math.min(1,dt*7);brake=LAP[i][2]}
   let v,load;const app=ext&&now()-ext.t<2;
   if(app){v=ext.v;load=ext.load}else if(live){const o=fus.step(now(),dt);v=o.v;load=o.load}else{car.step(dt,neutral?0:gas,brake);v=car.v;load=gas}
   if(!on){box.rpm*=Math.exp(-dt/.35);box.gear=1}else box.step(dt,v,load,neutral&&!live&&!app);
-  box.v=v;box.l=load;post({rpm:Math.max(1,box.rpm),load:on?box.out:0})},16);
+  const free=neutral&&!live&&!app;ease(dt,v,load,free);
+  box.v=v;box.l=load;post({v:on?calm:0,rpm:Math.max(1,box.rpm),load:on?(isW(R)&&R.gears===1?load:box.out):0,sp:free?load*28:v})},16);
 function draw(){const rpm=on?box.rpm+(still?0:Math.sin(performance.now()/60)*6):box.rpm,a=A0+(A1-A0)*Math.min(max,rpm/1000)/max;
   $('needle')?.setAttribute('transform',`rotate(${a.toFixed(2)} 200 200)`);
-  const g=!on?'Off':neutral&&!live?'N':(box.v<.3&&box.l<.02)?'N':box.gear,s=Math.round((box.v||0)*(mph?2.237:3.6)),k=g+'|'+s+mph;
+  const g=!on?'Off':neutral&&!live?'N':(box.v<.3&&box.l<.02)?'N':R.lay==='horse'?(box.v<2.5?'Walk':box.v<8.9?'Trot':box.v<18?'Canter':'Gallop'):R.gears===1?'D':box.gear,s=Math.round((box.v||0)*(mph?2.237:3.6)),k=g+'|'+s+mph;
   if(k!==shown){shown=k;$('gear').textContent=g;$('spd').textContent=s;$('un').textContent=mph?'mph':'km/h'}else if(!$('gear').textContent)shown='';
   $('gas').firstElementChild.style.height=gas*100+'%';$('brake').firstElementChild.style.height=brake*100+'%';$('gas').classList.toggle('down',gas>.05);$('brake').classList.toggle('down',brake>.05);
   if(!still){vp=(vp+rpm/120/16/22)%1;for(const p of pots)if(p.el){const d=(vp-p.t+1)%1;p.el.style.fill=on&&d<.16?'var(--fire)':''}}
+  if(isW(R)){const n=performance.now()/1000,l=on?box.l:0,b=$('bob'),f=$('flame');vp=(vp+(on?box.v:0)*.0011)%1;
+    if(f)f.style.opacity=.15+.85*l;if(b&&!still)b.setAttribute('transform',`translate(0 ${(on?Math.sin(n*(3+box.v*.3))*(1.5+l*2.5):0).toFixed(1)})`);
+    if($('rod')&&!still)$('rod').setAttribute('transform',`translate(${(9*Math.cos(vp*63)).toFixed(1)} ${(9*Math.sin(vp*63)).toFixed(1)})`);
+    if(R.lay==='horse'&&!still){const h=document.querySelectorAll('.hf'),k=on&&box.v>.25?(n*(1+box.v*.05)*4|0)%4:-1;h.forEach((e,i)=>e.style.stroke=i===k?'var(--fire)':'')}}
   if(live){$('s1').textContent=rate(nG);$('s2').textContent=rate(nM);$('s3').textContent=fus.conf>=1?'Learned':'Learning'}
   requestAnimationFrame(draw)}
 
