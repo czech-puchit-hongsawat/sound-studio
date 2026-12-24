@@ -6,6 +6,7 @@ Build an engine sound for a quiet electric car, in the browser.
 - Eight odd ones too: spaceship, speedboat, old taxi, tuk-tuk, steam train, horse, jet plane, 8-bit racer
 - Goes quiet when you cruise, and can switch to a new sound at every stop, so it does not get tiring
 - Braking has its own sound: downshifts and brake rub, reverse thrusters, train brakes and more
+- Bonus sounds at two speeds you choose, such as a whinny and a cowboy's whip for the horse
 - Every sound is generated live by code. There are no recordings.
 - Share a sound as a link
 - **Live drive** uses the phone's GPS for speed and its motion sensor for the kick when you accelerate
