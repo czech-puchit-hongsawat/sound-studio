@@ -149,6 +149,7 @@ function engineDSP(){
       this.lay=r.lay;this.pure=!!PURE[r.lay];this.hyb=!!HYB[r.lay];this.pf=Math.pow(2,(50-r.depth)/40);this.fun=r.pops/100;if(this.pure||this.hyb)this.pops=r.lay==='tuk'?.4:0;
       this.red=r.red*100;this.fb=.5+.25*(1-this.open)}
     run(L,R,n){
+      if(this.seen!=null&&(this.seen+=n)>this.sr*.7){this.tl*=.97;if(this.seen>this.sr*5)this.tv=0}
       this.sp+=(this.tsp-this.sp)*Math.min(1,n/this.sr/.08);
       if(this.pure)this.world(L,R,n);else this.motor(L,R,n);
       if(this.hyb)this.over(L,R,n);
@@ -326,8 +327,9 @@ class Fusion{
       this.r=best.r;const n=Math.hypot(...best.c);this.prog=Math.min(1,this.sv/9)*Math.min(1,best.r/.65);
       if(this.prog>=1||this.conf>=1&&best.r>.45){this.conf=1;this.f=best.c.map(c=>c/n);this.lag=best.l}else{if(this.conf)this.a=0;this.conf=0}}
     const past=this.hist.find(h=>h[0]>=t-this.lag),e=v-(past?past[1]:this.v),w=v<.5?.8:.5;
-    if(Math.abs(e)>8)this.v=v;else{this.v+=e*w;this.hist.forEach(h=>h[1]+=e*w)}
-    if(this.conf>=1)this.bias=Math.max(-.6,Math.min(.6,this.bias-e*.03));this.last=[t,v]}
+    if(Math.abs(e)>8)this.v=v;else{this.v=Math.max(0,this.v+e*w);this.hist.forEach(h=>h[1]=Math.max(0,h[1]+e*w))}
+    if(this.conf>=1)this.bias=Math.max(-.6,Math.min(.6,this.bias-e*.05));
+    this.rest=v<.15?(this.rest||0)+1:0;if(this.rest>2&&this.conf>=1&&Math.abs(this.a)<.35)this.bias+=this.a*.5;this.last=[t,v]}
   step(t,dt){
     const moving=this.last&&t-this.last[0]<5,fresh=this.tm&&t-this.tm<.5;
     if(!fresh)this.a+=((moving?this.ga:0)-this.a)*(1-Math.exp(-dt/.3));
@@ -378,7 +380,7 @@ let ctx,node,post=()=>{},t0=0;
 async function audio(){
   if(ctx){if(ctx.state!=='running')await ctx.resume();return}
   session();ctx=new (window.AudioContext||window.webkitAudioContext)({latencyHint:'interactive'});ctx.resume();
-  const apply=(e,m)=>{if(m.r){e.set(m.r);e.gain=m.g}if('v'in m)e.tv=m.v;if('rpm'in m){e.tr=m.rpm;e.tl=m.load;e.tsp=m.sp}};
+  const apply=(e,m)=>{if(m.r){e.set(m.r);e.gain=m.g}if('v'in m)e.tv=m.v;if('rpm'in m){e.tr=m.rpm;e.tl=m.load;e.tsp=m.sp;e.seen=0}};
   try{
     const src=`const E=(${engineDSP})(),A=${apply};registerProcessor('engine',class extends AudioWorkletProcessor{constructor(){super();this.e=new E(sampleRate);this.port.onmessage=m=>A(this.e,m.data)}process(i,o){const c=o[0];if(this.e.cyl.length)this.e.run(c[0],c[1]||c[0],c[0].length);return true}})`;
     const u=URL.createObjectURL(new Blob([src],{type:'text/javascript'}));await ctx.audioWorklet.addModule(u);
@@ -502,7 +504,7 @@ const onPos=p=>{const t=Math.abs(p.timestamp/1000-now())<5?p.timestamp/1000:now(
 async function startLive(){
   stopDemo();let motion=true;                     // iOS asks for motion only straight from the tap, so ask first
   try{if(window.DeviceMotionEvent&&DeviceMotionEvent.requestPermission)motion=await DeviceMotionEvent.requestPermission()==='granted'}catch(e){motion=false}
-  if(!on)await power(true);fus=new Fusion(SENS[sens]);nG=[];nM=[];log=[];t0=now();lastPos=null;live=true;if(neutral)$('neutral').click();
+  if(!on)await power(true);fus=new Fusion(SENS[sens]);nG=[];nM=[];log=[];freezes=[];hides=0;t0=now();lastPos=null;live=true;if(neutral)$('neutral').click();
   $('golive').textContent='Stop live drive';$('golive').setAttribute('aria-pressed',true);
   scrollTo({top:0,behavior:still?'auto':'smooth'});if(motion)addEventListener('devicemotion',onMotion);else say('Motion sensor is off, so the sound follows GPS only and reacts later.');
   if(!navigator.geolocation){stopLive();return say('This browser does not offer location.')}
@@ -512,14 +514,15 @@ function stopLive(){live=false;removeEventListener('devicemotion',onMotion);if(w
   $('golive').textContent='Start live drive';$('golive').setAttribute('aria-pressed',false)}
 $('golive').onclick=()=>live?stopLive():startLive();
 $('report').onclick=()=>{const g=log.map(l=>l[0]),gap=g.slice(1).map((x,i)=>x-g[i]).sort((a,b)=>a-b);
-  copy(JSON.stringify({browser:navigator.userAgent,gpsFixes:g.length,gpsGapMedian:gap[gap.length>>1]??null,motionPerSec:rate(nM),directionLearned:fus.conf>=1,audio:ctx?{state:ctx.state,worklet:!!node?.port,latency:ctx.outputLatency}:null,match:+fus.r.toFixed(2),gpsLag:fus.lag,response:sens,columns:'sec,gpsAgeSec,gpsKmh,shownKmh,accel,learned,accuracyM',rows:log}),'Test report copied. It holds speeds and timings, not your location.')};
+  copy(JSON.stringify({browser:navigator.userAgent,gpsFixes:g.length,gpsGapMedian:gap[gap.length>>1]??null,motionPerSec:rate(nM),directionLearned:fus.conf>=1,audio:ctx?{state:ctx.state,worklet:!!node?.port,latency:ctx.outputLatency}:null,match:+fus.r.toFixed(2),gpsLag:fus.lag,response:sens,sound:R.lay,freezes,pageHidden:hides,columns:'sec,gpsAgeSec,gpsKmh,shownKmh,accel,learned,accuracyM',rows:log}),'Test report copied. It holds speeds and timings, not your location.')};
 const rate=a=>{const t=now();while(a.length&&a[0]<t-5)a.shift();return+(a.length/Math.min(5,Math.max(1,t-t0))).toFixed(1)};
 if(!framed){$('live').hidden=false;$('nolive').hidden=true}
-document.addEventListener('visibilitychange',()=>{if(!document.hidden){if(ctx&&on)ctx.resume();if(live&&lock?.released)navigator.wakeLock?.request('screen').then(l=>lock=l).catch(()=>{})}});
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&live)hides++;if(!document.hidden){if(ctx&&on)ctx.resume();if(live&&lock?.released)navigator.wakeLock?.request('screen').then(l=>lock=l).catch(()=>{})}});
 /* A host app can drive the sound from a web view: SoundStudio.feed({speedKmh, load}) with load 0 to 1 */
 window.SoundStudio={feed(d){ext={v:Math.max(0,+d.speedKmh||0)/3.6,load:Math.max(0,Math.min(1,+d.load||0)),t:now()}},load(c){const r=dec(c);if(r)use(r);return!!r},start:()=>power(true),stop:()=>power(false)};
 
 /* loop */
+let freezes=[],hides=0;
 let prev=performance.now(),vp=0,shown='',calm=1,easy=0,av=0,lv=0,trip=0,halt=0;
 $('calm').checked=store.get('ss-calm',true)!==false;$('calm').onchange=()=>store.set('ss-calm',$('calm').checked);
 $('shuf').checked=store.get('ss-shuf',false)===true;$('shuf').onchange=()=>store.set('ss-shuf',$('shuf').checked);
@@ -528,7 +531,7 @@ const pool=()=>[...PRE,...ODD,...cars.map(dec).filter(Boolean)].filter(r=>enc(r)
 function ease(dt,v,load,free){av+=((v-lv)/dt-av)*(1-Math.exp(-dt/.5));lv=v;easy=!free&&Math.abs(av)<.4&&load<.55?easy+dt:0;
   const t=$('calm').checked&&easy>5?.22:1;calm+=(t-calm)*(1-Math.exp(-dt/(t<calm?1.8:.12)));
   trip+=v*dt;halt=v<.3&&load<.05?halt+dt:0;if($('shuf').checked&&halt>2&&trip>150){trip=0;const p=pool();R={...p[Math.random()*p.length|0]};all()}}
-setInterval(()=>{const t=performance.now(),dt=Math.min(.1,(t-prev)/1000);prev=t;if(!dt)return;
+setInterval(()=>{const t=performance.now(),dt=Math.min(.1,(t-prev)/1000);if(live&&t-prev>900)freezes.push([+(now()-t0).toFixed(1),+((t-prev)/1000).toFixed(1)]);prev=t;if(!dt)return;
   if(demo){demo+=dt;if(demo>36)demo=.001;let i=0;while(LAP[i+1]&&LAP[i+1][0]<demo)i++;gas+=(LAP[i][1]-gas)*Math.min(1,dt*7);brake=LAP[i][2]}
   let v,load;const app=ext&&now()-ext.t<2;
   if(app){v=ext.v;load=ext.load}else if(live){const o=fus.step(now(),dt);v=o.v;load=o.load}else{car.step(dt,neutral?0:gas,brake);v=car.v;load=gas}
