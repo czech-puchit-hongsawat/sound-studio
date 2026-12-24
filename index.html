@@ -73,6 +73,7 @@ main{display:block}#stage{position:static;height:auto;padding:16px 16px 14px}
   </div>
 </section>
 <section id="edit" aria-label="Build your sound">
+  <div class="row" id="fresh" hidden style="margin-bottom:12px"><button class="solid" id="update">Update to the newest version</button></div>
   <h2>Start from an engine</h2>
   <div class="row pick" id="presets"></div>
   <h2>Or drive something else</h2>
@@ -109,7 +110,7 @@ main{display:block}#stage{position:static;height:auto;padding:16px 16px 14px}
     <div class="row pick" id="sens" role="group" aria-label="How strongly the sound reacts"></div>
     <p class="note">Pick Lively for gentle rides such as a bus, Calm for hard driving. Forward direction is learned from a few starts and stops, and the sound works while it learns.</p>
   </div>
-  <p class="note" style="margin-top:32px">Prototype. All sounds are generated live by code, with no recordings. Not affiliated with Tesla.</p>
+  <p class="note" style="margin-top:32px">Prototype. All sounds are generated live by code, with no recordings. Not affiliated with Tesla. <span id="ver"></span></p>
 </section>
 </main>
 
@@ -131,13 +132,16 @@ function engineDSP(){
   const PURE={space:1,jet:1,train:1,horse:1,pixel:1},HYB={boat:1,taxi:1,tuk:1},TAU=6.283185307;
   // horse gaits: [up to km/h, strides a second, hoof beats within a stride]
   const GAIT=[[9,.95,[0,.25,.5,.75]],[32,1.45,[0,.5]],[65,1.75,[0,.27,.45]],[999,2.4,[0,.13,.31,.44]]];
+  // braking: [noise Hz, + per m/s, level, tone Hz, + per m/s, level, flutter Hz, tone grows as you slow]
+  const BRK={car:[1000,45,.55,1900,0,.07,0,1],taxi:[1000,40,.45,2300,0,.15,0,1],tuk:[1200,40,.45,2650,0,.13,0,1],train:[2300,0,.4,2450,0,.17,0,1],
+    jet:[280,14,1.5,0,0,0,0,0],space:[480,20,.25,120,26,.15,15,0],boat:[420,20,1.3,0,0,0,0,0],horse:[650,12,1,0,0,0,21,0],pixel:[0,0,0,110,32,.14,13,0]};
   class Engine{
     constructor(sr){this.sr=sr;this.rpm=0;this.tr=0;this.load=0;this.tl=0;this.ph=0;this.w=0;this.s=12345;
       this.d=[new Float32Array(8192),new Float32Array(8192)];this.r=[0,0];this.a=[0,0];this.b=[0,0];this.dc=[0,0];this.dx=[0,0];
       this.ba=0;this.bb=0;this.ia=0;this.ib=0;this.va=0;this.vb=0;this.spool=0;this.tp=0;this.wp=0;this.bov=0;this.bt=0;
       this.fuel=0;this.pop=0;this.popk=.99;this.popb=0;this.vol=0;this.tv=0;this.gain=1;this.k=0;this.cut=1;this.fb=.6;this.cyl=[];
       this.sp=0;this.tsp=0;this.vx=[];this.q1=0;this.q2=0;this.q3=0;this.q4=0;this.l1=0;this.l2=0;this.l3=0;this.l4=0;this.e1=0;this.e2=0;this.beat=0;this.n=0;
-      this.still=0;this.went=0;this.dist=0;this.mark=0;this.kickT=9;this.up=0;this.mute=false}
+      this.still=0;this.went=0;this.dist=0;this.mark=0;this.kickT=9;this.up=0;this.mute=false;this.br=0;this.tb=0;this.c1=0;this.c2=0;this.c3=0;this.hard=0}
     rnd(){this.s=(Math.imul(this.s,1664525)+1013904223)|0;return this.s/2147483648}
     set(r){
       const f=FIRE[r.lay]||FIRE.v8x,q=r.rough/100;let h=77;const hr=()=>{h=(h*9301+49297)%233280;return h/116640-1};
@@ -146,18 +150,28 @@ function engineDSP(){
       const m=.55+r.depth/100*2.1,len=2*m/343*this.sr;this.len=[len,len*1.083];
       this.body=150-r.depth*.95;this.bodyg=.3+r.depth/100*1.1;
       this.open=r.open/100;this.rasp=r.rasp/100;this.intake=r.intake/100;this.turbo=r.turbo/100;this.whine=r.whine/100;this.pops=r.pops/100;
-      this.lay=r.lay;this.pure=!!PURE[r.lay];this.hyb=!!HYB[r.lay];this.pf=Math.pow(2,(50-r.depth)/40);this.fun=r.pops/100;if(this.pure||this.hyb)this.pops=r.lay==='tuk'?.4:0;
+      this.lay=r.lay;this.pure=!!PURE[r.lay];this.hyb=!!HYB[r.lay];this.pf=Math.pow(2,(50-r.depth)/40);this.fun=r.pops/100;this.brk=(r.brake??60)/100;this.bz=BRK[r.lay]||BRK.car;if(this.pure||this.hyb)this.pops=r.lay==='tuk'?.4:0;
       this.red=r.red*100;this.fb=.5+.25*(1-this.open)}
     run(L,R,n){
-      if(this.seen!=null&&(this.seen+=n)>this.sr*.7){this.tl*=.97;if(this.seen>this.sr*5)this.tv=0}
+      if(this.seen!=null&&(this.seen+=n)>this.sr*.7){this.tl*=.97;this.tb=0;if(this.seen>this.sr*5)this.tv=0}
       this.sp+=(this.tsp-this.sp)*Math.min(1,n/this.sr/.08);
       if(this.pure)this.world(L,R,n);else this.motor(L,R,n);
       if(this.hyb)this.over(L,R,n);
+      if(this.brk&&(this.tb>0||this.br>.002))this.stop(L,R,n);
       if(!this.mute){this.events(n/this.sr);this.fx(L,R,n)}}
+    /* braking: rubbing noise plus a tone, both following how hard the car slows */
+    stop(L,R,n){const sr=this.sr,[nf,nv,na,tf,tv,ta,fl,slow]=this.bz,v=this.sp,c=2*Math.sin(Math.PI*Math.min(sr/7,(nf||900)+nv*v)/sr),mv=Math.min(1,v/1.2),G=this.vol*this.brk*mv*3.4,
+        tl=slow?Math.max(0,1-v/9):1,sq=this.lay==='pixel';
+      for(let i=0;i<n;i++){this.br+=(this.tb-this.br)*(1-Math.exp(-1/(sr*(this.tb>this.br?.07:.16))));const nz=this.rnd();
+        this.c1+=c*this.c2;this.c2+=c*(nz-this.c1-.8*this.c2);this.c3+=((tf+tv*v)*(1+(slow?nz*.02:0)))/sr;if(this.c3>1000)this.c3-=1000;
+        const a=TAU*this.c3,t=ta?(sq?(this.c3%1<.5?.8:-.8):Math.sin(a)+.45*Math.sin(a*2.76)):0,w=fl?.45+.55*Math.sin(TAU*fl*this.bt):1;if(fl&&!this.pure)this.bt+=1/sr;
+        const z=(this.c2*na*.55*(.35+.65*this.br)+t*ta*tl)*this.br*w*G,dk=1-.45*this.br*this.brk;L[i]=Math.tanh(L[i]*dk+z);R[i]=Math.tanh(R[i]*dk+z*.92)}}
     /* one-shot sounds: f0 glides to f1, k: 0 sine 1 square 2 reed 3 noise, e: 0 plucked 1 held, w: wobble */
-    say(o){if(this.fun>0&&this.vx.length<14)this.vx.push(Object.assign({t:-(o.at||0),d:.2,f0:440,k:0,a:.3,e:0,w:0,p:0,x:0,y:0},o,{f1:o.f1||o.f0}))}
+    say(o){if((o.b?this.brk:this.fun)>0&&this.vx.length<14)this.vx.push(Object.assign({t:-(o.at||0),d:.2,f0:440,k:0,a:.3,e:0,w:0,p:0,x:0,y:0},o,{f1:o.f1||o.f0}))}
     events(dt){
       const v=this.sp,ld=this.tl,S=o=>this.say(o),w=this.lay;this.dist+=v*dt;this.kickT+=dt;
+      if(this.tb>.45)this.hard=1;else if(v>4&&this.tb<.05)this.hard=0;
+      if(this.hard&&v<.35){this.hard=0;if(w==='space')S({b:1,f0:300,f1:60,d:.6,a:.25,e:1});else if(w==='pixel')S({b:1,k:1,f0:196,f1:98,d:.16,a:.14,e:1});else S({b:1,k:3,f0:w==='train'?2800:2300,f1:1100,d:w==='train'?1.4:.38,a:w==='train'?.5:.4})}
       const horn=(f,at,d,k)=>{S({f0:f,k,d,at,a:.2,e:1});S({f0:f*1.26,k,d,at,a:.16,e:1})};
       if(v<.3&&ld<.05){this.still+=dt;if(this.went>150&&this.still>.4){this.went=0;
           if(w==='taxi'){S({f0:2100,d:.5,a:.22});S({f0:2800,d:.7,a:.2,at:.12})}
@@ -180,12 +194,12 @@ function engineDSP(){
         if(w==='taxi'){S({k:3,f0:3200,d:.03,a:.5});S({f0:1250,k:1,d:.05,a:.07,at:.04,e:1})}
         if(w==='pixel')[1047,1319,1568].forEach((f,i)=>S({f0:f,k:1,d:.07,at:i*.06,a:.08,e:1}));
         if(w==='boat')S({k:3,f0:420,f1:160,d:.4,a:.8})}}
-    fx(L,R,n){const sr=this.sr,g=this.vol*Math.min(1,this.fun*1.6);
-      for(const o of this.vx)for(let i=0;i<n;i++){o.t+=1/sr;if(o.t<0)continue;if(o.t>=o.d)break;
+    fx(L,R,n){const sr=this.sr;
+      for(const o of this.vx){const g=this.vol*Math.min(1,(o.b?this.brk:this.fun)*1.6);for(let i=0;i<n;i++){o.t+=1/sr;if(o.t<0)continue;if(o.t>=o.d)break;
         const u=o.t/o.d,f=o.f0*Math.pow(o.f1/o.f0,u)*(1+o.w*Math.sin(TAU*(o.w>.1?11:6)*o.t));let z;
         if(o.k===3){const c=2*Math.sin(Math.PI*Math.min(f,sr/7)/sr);o.y+=c*o.x;o.x+=c*(this.rnd()-o.y-.6*o.x);z=o.x*1.6}
         else{o.p+=f/sr;if(o.p>1)o.p-=1;const a=TAU*o.p;z=o.k===0?Math.sin(a)+.2*Math.sin(3*a):o.k===1?(o.p<.5?.8:-.8):Math.sin(a)+.55*Math.sin(2*a)+.4*Math.sin(3*a)+.22*Math.sin(4*a)+.12*Math.sin(5*a)}
-        z*=o.a*g*Math.min(1,o.t*200)*(o.e?Math.min(1,(1-u)*7):Math.exp(-u*5));L[i]=Math.tanh(L[i]+z);R[i]=Math.tanh(R[i]+z)}
+        z*=o.a*g*Math.min(1,o.t*200)*(o.e?Math.min(1,(1-u)*7):Math.exp(-u*5));L[i]=Math.tanh(L[i]+z);R[i]=Math.tanh(R[i]+z)}}
       this.vx=this.vx.filter(o=>o.t<o.d)}
     over(L,R,n){const sr=this.sr,G=this.gain*this.vol,v=this.sp,w=this.lay,c1=2*Math.sin(Math.PI*(w==='boat'?500+v*30:2600)/sr);
       for(let i=0;i<n;i++){const nz=this.rnd();
@@ -231,6 +245,7 @@ function engineDSP(){
           const st=ld*Math.min(1,rn*1.5),ks=st>this.spool?.0011:.0008;this.spool+=(st-this.spool)*ks*(44100/sr);
           this.fuel+=(Math.max(ld,0)-this.fuel)*(ld>this.fuel?.004:.0007);
           if(ld>.5)this.arm=1;else if(ld<.15&&this.arm){this.arm=0;if(this.spool>.25)this.bov=this.spool}
+          if(this.br>.3)this.fuel=Math.max(this.fuel,this.br*.55);
           if(ld<.12&&rn>.27&&this.pops>0){const u=(this.rnd()+1)/2;
             if(u<this.pops*this.fuel*rn*34*32/sr){this.pop=(1.2+1.6*(this.rnd()+1)/2)*(.5+.5*this.pops);this.popk=Math.exp(-1/(sr*(.003+.006*(this.rnd()+1)/2)));this.popb=this.rnd()>0?1:0}}}
         this.ph+=this.rpm/120/sr;if(this.ph>=1)this.ph-=1;
@@ -276,18 +291,18 @@ class Gearbox{
   set(r){this.n=r.gears;this.red=r.red*100;this.idle=r.idle*50;
     const a=52/3.6,z=(this.n===1?235:270)/3.6;this.top=Array.from({length:this.n},(_,i)=>this.n===1?z:a*Math.pow(z/a,i/(this.n-1)));
     if(this.gear>this.n)this.gear=this.n}
-  step(dt,v,load,neutral){
+  step(dt,v,load,neutral,br=0){
     this.since+=dt;this.shift=Math.max(0,this.shift-dt);this.blip=Math.max(0,this.blip-dt);
     if(neutral){let t=this.idle+(this.red*1.03-this.idle)*load;
       if(this.rpm>=this.red)this.shift=.06;if(this.shift>0)t=this.red*.9;
       this.rpm+=(t-this.rpm)*(1-Math.exp(-dt/(t>this.rpm?.2:.42)));this.out=this.shift>0?0:load;this.gear=1;return}
     const at=g=>v/this.top[g-1]*this.red,up=this.red*(.36+.6*Math.pow(load,.8));
-    if(this.gear<this.n&&at(this.gear)>up&&this.since>(at(this.gear)>this.red*.97?.22:.7)){this.gear++;this.since=0;this.shift=.13}
-    else if(this.gear>1&&at(this.gear-1)<up*.74&&this.since>.45){this.gear--;this.since=0;this.blip=.16;}
+    if(this.gear<this.n&&at(this.gear)>up+this.red*.22*br&&this.since>(at(this.gear)>this.red*.97?.22:.7)){this.gear++;this.since=0;this.shift=.13}
+    else if(this.gear>1&&at(this.gear-1)<up*.74+this.red*.22*br&&this.since>.4){this.gear--;this.since=0;if(br>.2)this.blip=.12}
     let t=Math.min(this.red*1.02,at(this.gear));
     if(this.gear===1)t=Math.max(t,this.idle+load*(this.red*.42-this.idle));t=Math.max(t,this.idle);
     this.rpm+=(t-this.rpm)*(1-Math.exp(-dt/(this.shift>0||this.blip>0?.05:.06)));
-    this.out=this.shift>0?load*.12:this.blip>0?Math.max(load,.55):load}
+    this.out=this.shift>0?load*.12:this.blip>0?Math.max(load,.22+.25*br):load}
 }
 /* ---------- 3. Practice car, about as quick as a dual-motor family SUV ---------- */
 class Car{
@@ -296,6 +311,7 @@ class Car{
     a-=.00035*this.v*this.v;if(brake)a=-7.5*brake;this.v=Math.max(0,Math.min(60,this.v+a*dt));this.a=a}
 }
 /* ---------- 4. Live drive: slow GPS speed + fast motion sensor ---------- */
+const brakeOf=(a,s)=>Math.max(0,Math.min(1,(-a-1.55*s)/(2.95*s+.3)));   // 0 to 1 from m/s², s is the response setting
 class Fusion{
   constructor(sens=.65){this.sens=sens;this.v=0;this.a=0;this.f=null;this.conf=0;this.prog=0;this.lag=0;this.r=0;
     this.g=null;this.I=[0,0,0];this.buf=[];this.fix=[];this.hist=[];this.h=[0,0,0];this.ga=0;this.bias=0;this.last=null;
@@ -328,16 +344,21 @@ class Fusion{
       if(this.prog>=1||this.conf>=1&&best.r>.45){this.conf=1;this.f=best.c.map(c=>c/n);this.lag=best.l}else{if(this.conf)this.a=0;this.conf=0}}
     const past=this.hist.find(h=>h[0]>=t-this.lag),e=v-(past?past[1]:this.v),w=v<.5?.8:.5;
     if(Math.abs(e)>8)this.v=v;else{this.v=Math.max(0,this.v+e*w);this.hist.forEach(h=>h[1]=Math.max(0,h[1]+e*w))}
-    if(this.conf>=1)this.bias=Math.max(-.6,Math.min(.6,this.bias-e*.05));
-    this.rest=v<.15?(this.rest||0)+1:0;if(this.rest>2&&this.conf>=1&&Math.abs(this.a)<.35)this.bias+=this.a*.5;this.last=[t,v]}
+    if(this.conf>=1&&p3&&t-p3[0]>2){       // drift: what the sensor felt minus what GPS says really happened
+      const A=this.at(t-this.lag),B=this.at(p3[0]-this.lag);if(A&&B){const w=t-p3[0],q=(this.f[0]*(A[1]-B[1])+this.f[1]*(A[2]-B[2])+this.f[2]*(A[3]-B[3])-(v-p3[1]))/w;
+        this.bias=Math.max(-.6,Math.min(.6,this.bias+(q-this.bias)*.35))}}
+    this.last=[t,v]}
   step(t,dt){
     const moving=this.last&&t-this.last[0]<5,fresh=this.tm&&t-this.tm<.5;
     if(!fresh)this.a+=((moving?this.ga:0)-this.a)*(1-Math.exp(-dt/.3));
-    this.v=Math.max(0,this.v+(moving?this.a:-this.v*.4)*dt);
+    /* A stopping car rocks back, and the phone reads that as a push. Ask for more proof just after braking. */
+    this.bp=Math.max(-this.a,(this.bp||0)*Math.exp(-dt/1.4));let p=this.a;
+    if(p>0){if(this.bp>.25)p-=this.bp*(this.v<4?1:.4);if(this.ga<.08)p-=.22*Math.max(0,1-p/.8);p=Math.max(0,p)}
+    this.v=Math.max(0,this.v+(moving?p:-this.v*.4)*dt);
     if(this.last&&this.last[1]<.4&&this.a<.3)this.v*=Math.exp(-dt/.3);
     this.hist.push([t,this.v]);while(this.hist[0][0]<t-5)this.hist.shift();
-    const need=this.a+(this.v>1?.12+.00035*this.v*this.v:-.15),can=Math.min(5.6,115/Math.max(this.v,1))*this.sens;
-    return{v:this.v,load:need<=.05?0:Math.min(1,Math.pow(need/can,.8))}}
+    const need=p+(this.v>1?.12*Math.min(1,this.v/8)+.00035*this.v*this.v:-.1),can=Math.min(5.6,115/Math.max(this.v,1))*this.sens;
+    return{v:this.v,load:need<=.05?0:Math.min(1,Math.pow(need/can,.8)),brake:this.v>.3?brakeOf(p,this.sens):0}}
 }
 /* ---------- 5. Recipes and share codes ---------- */
 const LAY=[['twin','V-twin',2],['i3','Inline 3',3],['i4','Inline 4',4],['i5','Inline 5',5],['i6','Inline 6',6],['f6','Flat 6',6],['v8x','V8 rumble',8],['v8f','V8 racing',8],['v10','V10',10],['v12','V12',12],
@@ -345,9 +366,9 @@ const LAY=[['twin','V-twin',2],['i3','Inline 3',3],['i4','Inline 4',4],['i5','In
  ['tuk','Tuk-tuk',0,'','Buzzes along and honks when it sets off.'],['train','Steam train',0,'steam','Chuffs with your speed. Whistles when it departs.'],['horse','Horse',0,'horsepower','Walks, trots, canters and gallops with your speed.'],
  ['jet','Jet plane',0,'thrust','Slow turbine build-up, with a cabin chime.'],['pixel','8-bit racer',0,'','Bleeps through the gears. A bonus every 250 m.']];
 const isW=r=>LAY.findIndex(l=>l[0]===r.lay)>9;
-const KEYS=['depth','open','rasp','rough','intake','turbo','whine','pops','gears','red','idle'];
+const KEYS=['depth','open','rasp','rough','intake','turbo','whine','pops','gears','red','idle','brake'];
 const LIM={gears:[1,10],red:[45,120],idle:[10,26]};
-const mk=(name,lay,...v)=>Object.assign({name,lay},Object.fromEntries(KEYS.map((k,i)=>[k,v[i]])));
+const mk=(name,lay,...v)=>Object.assign({name,lay},Object.fromEntries(KEYS.map((k,i)=>[k,v[i]??60])));
 const PRE=[
  mk('Main Street V8','v8x',72,58,45,62,25,0,0,45,6,65,14),mk('Blown Muscle','v8x',64,72,60,55,35,0,75,55,5,68,16),
  mk('Pit Lane V8','v8f',30,84,55,18,45,0,0,50,7,90,20),mk('Sky High V10','v10',22,90,50,14,50,0,0,35,7,100,20),
@@ -358,19 +379,20 @@ const ODD=[
  mk('Star Cruiser','space',55,55,0,0,0,0,0,70,1,80,12),mk('Bay Runner','boat',82,38,40,70,10,0,0,65,3,55,14),mk('Old Town Taxi','taxi',58,46,45,40,20,0,0,70,5,48,15),
  mk('Midnight Tuk-Tuk','tuk',22,74,70,60,20,0,0,70,4,62,22),mk('Steam Express','train',50,50,0,0,0,0,0,70,1,80,12),mk('Runaway Horse','horse',50,50,0,0,0,0,0,65,1,80,12),
  mk('Runway Jet','jet',50,50,0,0,0,0,0,60,1,80,12),mk('Pixel Racer','pixel',50,55,0,0,0,0,0,60,5,80,12)];
-const enc=r=>'s1-'+[LAY.findIndex(l=>l[0]===r.lay),...KEYS.map(k=>r[k])].map(v=>v.toString(36).padStart(2,'0')).join('')+'-'+[...new TextEncoder().encode(r.name)].map(b=>b.toString(16).padStart(2,'0')).join('');
-function dec(s){const m=/s1-([0-9a-z]{24})-?([0-9a-f]*)/.exec(String(s));if(!m)return null;
+const enc=r=>'s2-'+[LAY.findIndex(l=>l[0]===r.lay),...KEYS.map(k=>r[k])].map(v=>v.toString(36).padStart(2,'0')).join('')+'-'+[...new TextEncoder().encode(r.name)].map(b=>b.toString(16).padStart(2,'0')).join('');
+function dec(s){const m=/s2-([0-9a-z]{26})-?([0-9a-f]*)/.exec(String(s))||/s1-([0-9a-z]{24})-?([0-9a-f]*)/.exec(String(s));if(!m)return null;
   const v=m[1].match(/../g).map(x=>parseInt(x,36)),l=LAY[v[0]];if(!l)return null;let name='';
   try{name=new TextDecoder('utf-8',{fatal:true}).decode(new Uint8Array((m[2].match(/../g)||[]).map(x=>parseInt(x,16))))}catch(e){}
-  const r={name:[...name].slice(0,24).join('')||'Shared engine',lay:l[0]};KEYS.forEach((k,i)=>{const[a,b]=LIM[k]||[0,100];r[k]=Math.max(a,Math.min(b,v[i+1]))});return r}
+  const r={name:[...name].slice(0,24).join('')||'Shared engine',lay:l[0]};KEYS.forEach((k,i)=>{const[a,b]=LIM[k]||[0,100];r[k]=Math.max(a,Math.min(b,v[i+1]??60))});return r}
 </script>
 
 <script id="ui">
 {
+const VERSION='2026-12-24c';
 const $=i=>document.getElementById(i),NS='http://www.w3.org/2000/svg',still=matchMedia('(prefers-reduced-motion:reduce)').matches;
 const store={get(k,d){try{return JSON.parse(localStorage.getItem(k))??d}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
 const KN=[['depth','Exhaust length','Short, bright','Long, deep'],['open','Muffler','Quiet','Wide open'],['rasp','Rasp','Smooth','Raw'],['rough','Lumpiness','Even','Lumpy'],
-['intake','Intake roar','Off','Loud'],['pops','Pops on lift-off','Off','Lots'],['turbo','Turbo','Off','Big'],['whine','Supercharger whine','Off','Screaming'],
+['intake','Intake roar','Off','Loud'],['pops','Pops on lift-off','Off','Lots'],['brake','Braking sound','Off','Loud'],['turbo','Turbo','Off','Big'],['whine','Supercharger whine','Off','Screaming'],
 ['gears','Gears'],['red','Redline'],['idle','Idle speed']];
 let R={...PRE[0]},undo=[],on=false,gas=0,brake=0,neutral=false,demo=0,mph=false,live=false,vol=80;
 const box=new Gearbox(),car=new Car();let fus=new Fusion();
@@ -380,7 +402,7 @@ let ctx,node,post=()=>{},t0=0;
 async function audio(){
   if(ctx){if(ctx.state!=='running')await ctx.resume();return}
   session();ctx=new (window.AudioContext||window.webkitAudioContext)({latencyHint:'interactive'});ctx.resume();
-  const apply=(e,m)=>{if(m.r){e.set(m.r);e.gain=m.g}if('v'in m)e.tv=m.v;if('rpm'in m){e.tr=m.rpm;e.tl=m.load;e.tsp=m.sp;e.seen=0}};
+  const apply=(e,m)=>{if(m.r){e.set(m.r);e.gain=m.g}if('v'in m)e.tv=m.v;if('rpm'in m){e.tr=m.rpm;e.tl=m.load;e.tsp=m.sp;e.tb=m.br||0;e.seen=0}};
   try{
     const src=`const E=(${engineDSP})(),A=${apply};registerProcessor('engine',class extends AudioWorkletProcessor{constructor(){super();this.e=new E(sampleRate);this.port.onmessage=m=>A(this.e,m.data)}process(i,o){const c=o[0];if(this.e.cyl.length)this.e.run(c[0],c[1]||c[0],c[0].length);return true}})`;
     const u=URL.createObjectURL(new Blob([src],{type:'text/javascript'}));await ctx.audioWorklet.addModule(u);
@@ -445,7 +467,7 @@ LAY.slice(0,10).forEach(l=>$('layouts').append(btn(l[1],()=>use({...R,lay:l[0]})
 const WN={depth:['Pitch','High','Low'],open:['Brightness','Soft','Bright'],pops:['Extras','Off','Lots']};
 function lab(){const odd=isW(R),gears=R.gears>1;for(let[k,nm,a,b]of[...KN,['vol','Volume','Low','High']]){
   if(odd&&WN[k])[nm,a,b]=WN[k];$('n-'+k).textContent=nm;
-  $('k-'+k).parentElement.hidden=odd&&!(k in WN||k==='vol'||gears&&(k==='gears'||k==='red'||k==='rasp'&&R.lay!=='pixel'));
+  $('k-'+k).parentElement.hidden=odd&&!(k in WN||k==='vol'||k==='brake'||gears&&(k==='gears'||k==='red'||k==='rasp'&&R.lay!=='pixel'));
   const v=k==='vol'?vol:R[k];$('k-'+k).value=v;
   $('o-'+k).textContent=k==='gears'?v:k==='red'?(v*100).toLocaleString('en')+' rpm':k==='idle'?v*50+' rpm':v<34?(a==='Off'&&v?'A little':a):v>66?b:'Medium'}}
 let shape='';
@@ -458,7 +480,7 @@ function all(){box.set(R);lab();send();$('title').textContent=R.name;$('cylbox')
   store.set('ss-last',enc(R))}
 $('undo').onclick=()=>{if(undo.length)R=undo.pop();$('undo').disabled=!undo.length;all()};
 $('random').onclick=()=>{if(Math.random()<.3)return use(ODD[Math.random()*ODD.length|0]);const q=(a,b)=>Math.round(a+Math.random()*(b-a)),may=p=>Math.random()<p?q(35,95):0,W1=['Midnight','Copper','Wild','Lunar','Velvet','Thunder','Rapid','Rusty'],W2=['Comet','Howler','Badger','Rocket','Tiger','Baron','Hornet','Express'];
-  use({name:W1[q(0,7)]+' '+W2[q(0,7)],lay:LAY[q(0,9)][0],depth:q(10,95),open:q(40,95),rasp:q(10,80),rough:q(5,70),intake:q(0,70),turbo:may(.45),whine:may(.25),pops:may(.7),gears:q(4,8),red:q(55,105),idle:q(13,20)})};
+  use({name:W1[q(0,7)]+' '+W2[q(0,7)],lay:LAY[q(0,9)][0],depth:q(10,95),open:q(40,95),rasp:q(10,80),rough:q(5,70),intake:q(0,70),turbo:may(.45),whine:may(.25),pops:may(.7),gears:q(4,8),red:q(55,105),idle:q(13,20),brake:60})};
 $('name').oninput=()=>{R.name=$('name').value.trim()||'My engine';$('title').textContent=R.name;store.set('ss-last',enc(R))};
 let sayT;function say(t){$('say').textContent=t;clearTimeout(sayT);sayT=setTimeout(()=>$('say').textContent='',9000)}
 const framed=window.top!==window.self;
@@ -466,7 +488,7 @@ async function copy(t,ok){try{await navigator.clipboard.writeText(t);say(ok)}cat
 $('share').onclick=()=>{const c=enc(R);if(framed)return copy(c,'Sound code copied. A friend can paste it here and press Load.');
   const u=location.href.split('#')[0]+'#'+c;history.replaceState(null,'','#'+c);
   if(navigator.share&&matchMedia('(pointer:coarse)').matches)navigator.share({title:R.name,url:u}).catch(()=>{});else copy(u,'Link copied. It opens with this exact sound.')};
-$('load').onclick=()=>{const r=dec($('code').value);if(r){use(r);$('code').value='';say(r.name+' loaded.')}else say('That code does not look right. It should start with s1-')};
+$('load').onclick=()=>{const r=dec($('code').value);if(r){use(r);$('code').value='';say(r.name+' loaded.')}else say('That code does not look right. It should start with s2-')};
 let cars=store.get('ss-garage',[]);if(!Array.isArray(cars))cars=[];
 function garage(){$('garage').hidden=!cars.length;$('cars').textContent='';cars.forEach((c,i)=>{const r=dec(c);if(!r)return;const x=btn('Remove',()=>{cars.splice(i,1);store.set('ss-garage',cars);garage();say(r.name+' removed.')});x.setAttribute('aria-label','Remove '+r.name);
   const d=document.createElement('div');d.className='row';d.append(btn(r.name,()=>use(r)),x);$('cars').append(d)})}
@@ -500,7 +522,7 @@ const onMotion=e=>{const a=e.accelerationIncludingGravity;if(!a||a.x==null)retur
 let lastPos;
 const onPos=p=>{const t=Math.abs(p.timestamp/1000-now())<5?p.timestamp/1000:now();let v=p.coords.speed;
   if(v==null||isNaN(v)||v<0){if(lastPos){const r=Math.PI/180,dy=(p.coords.latitude-lastPos.y)*r,dx=(p.coords.longitude-lastPos.x)*r*Math.cos(lastPos.y*r);v=6371000*Math.hypot(dx,dy)/Math.max(.2,t-lastPos.t)}else v=0}
-  lastPos={x:p.coords.longitude,y:p.coords.latitude,t};nG.push(now());fus.gps(t,v);log.push([+(now()-t0).toFixed(2),+(now()-t).toFixed(2),+(v*3.6).toFixed(1),+(fus.v*3.6).toFixed(1),+fus.a.toFixed(2),+fus.prog.toFixed(2),Math.round(p.coords.accuracy)]);if(log.length>1200)log.shift()};
+  lastPos={x:p.coords.longitude,y:p.coords.latitude,t};nG.push(now());fus.gps(t,v);log.push([+(now()-t0).toFixed(2),+(now()-t).toFixed(2),+(v*3.6).toFixed(1),+(fus.v*3.6).toFixed(1),+fus.a.toFixed(2),+fus.prog.toFixed(2),Math.round(p.coords.accuracy),+(box.l||0).toFixed(2),+(box.br||0).toFixed(2)]);if(log.length>1200)log.shift()};
 async function startLive(){
   stopDemo();let motion=true;                     // iOS asks for motion only straight from the tap, so ask first
   try{if(window.DeviceMotionEvent&&DeviceMotionEvent.requestPermission)motion=await DeviceMotionEvent.requestPermission()==='granted'}catch(e){motion=false}
@@ -514,12 +536,14 @@ function stopLive(){live=false;removeEventListener('devicemotion',onMotion);if(w
   $('golive').textContent='Start live drive';$('golive').setAttribute('aria-pressed',false)}
 $('golive').onclick=()=>live?stopLive():startLive();
 $('report').onclick=()=>{const g=log.map(l=>l[0]),gap=g.slice(1).map((x,i)=>x-g[i]).sort((a,b)=>a-b);
-  copy(JSON.stringify({browser:navigator.userAgent,gpsFixes:g.length,gpsGapMedian:gap[gap.length>>1]??null,motionPerSec:rate(nM),directionLearned:fus.conf>=1,audio:ctx?{state:ctx.state,worklet:!!node?.port,latency:ctx.outputLatency}:null,match:+fus.r.toFixed(2),gpsLag:fus.lag,response:sens,sound:R.lay,freezes,pageHidden:hides,columns:'sec,gpsAgeSec,gpsKmh,shownKmh,accel,learned,accuracyM',rows:log}),'Test report copied. It holds speeds and timings, not your location.')};
+  copy(JSON.stringify({version:VERSION,browser:navigator.userAgent,gpsFixes:g.length,gpsGapMedian:gap[gap.length>>1]??null,motionPerSec:rate(nM),directionLearned:fus.conf>=1,audio:ctx?{state:ctx.state,worklet:!!node?.port,latency:ctx.outputLatency}:null,match:+fus.r.toFixed(2),gpsLag:fus.lag,response:sens,sound:R.lay,freezes,pageHidden:hides,columns:'sec,gpsAgeSec,gpsKmh,shownKmh,accel,learned,accuracyM,gas,brake',rows:log}),'Test report copied. It holds speeds and timings, not your location.')};
 const rate=a=>{const t=now();while(a.length&&a[0]<t-5)a.shift();return+(a.length/Math.min(5,Math.max(1,t-t0))).toFixed(1)};
+$('ver').textContent='Version '+VERSION+'.';
+if(!framed&&location.protocol==='https:')fetch(location.pathname+'?v='+Date.now(),{cache:'no-store'}).then(r=>r.ok?r.text():'').then(t=>{const m=/const VERSION='([^']+)'/.exec(t);if(m&&m[1]!==VERSION){$('fresh').hidden=false;$('update').onclick=()=>location.replace(location.pathname+'?v='+m[1]+location.hash)}}).catch(()=>{});
 if(!framed){$('live').hidden=false;$('nolive').hidden=true}
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&live)hides++;if(!document.hidden){if(ctx&&on)ctx.resume();if(live&&lock?.released)navigator.wakeLock?.request('screen').then(l=>lock=l).catch(()=>{})}});
-/* A host app can drive the sound from a web view: SoundStudio.feed({speedKmh, load}) with load 0 to 1 */
-window.SoundStudio={feed(d){ext={v:Math.max(0,+d.speedKmh||0)/3.6,load:Math.max(0,Math.min(1,+d.load||0)),t:now()}},load(c){const r=dec(c);if(r)use(r);return!!r},start:()=>power(true),stop:()=>power(false)};
+/* A host app can drive the sound from a web view: SoundStudio.feed({speedKmh, load, brake}) with load and brake 0 to 1; brake is optional */
+window.SoundStudio={feed(d){ext={v:Math.max(0,+d.speedKmh||0)/3.6,load:Math.max(0,Math.min(1,+d.load||0)),br:d.brake==null?null:Math.max(0,Math.min(1,+d.brake||0)),t:now()}},load(c){const r=dec(c);if(r)use(r);return!!r},start:()=>power(true),stop:()=>power(false)};
 
 /* loop */
 let freezes=[],hides=0;
@@ -533,11 +557,11 @@ function ease(dt,v,load,free){av+=((v-lv)/dt-av)*(1-Math.exp(-dt/.5));lv=v;easy=
   trip+=v*dt;halt=v<.3&&load<.05?halt+dt:0;if($('shuf').checked&&halt>2&&trip>150){trip=0;const p=pool();R={...p[Math.random()*p.length|0]};all()}}
 setInterval(()=>{const t=performance.now(),dt=Math.min(.1,(t-prev)/1000);if(live&&t-prev>900)freezes.push([+(now()-t0).toFixed(1),+((t-prev)/1000).toFixed(1)]);prev=t;if(!dt)return;
   if(demo){demo+=dt;if(demo>36)demo=.001;let i=0;while(LAP[i+1]&&LAP[i+1][0]<demo)i++;gas+=(LAP[i][1]-gas)*Math.min(1,dt*7);brake=LAP[i][2]}
-  let v,load;const app=ext&&now()-ext.t<2;
-  if(app){v=ext.v;load=ext.load}else if(live){const o=fus.step(now(),dt);v=o.v;load=o.load}else{car.step(dt,neutral?0:gas,brake);v=car.v;load=gas}
-  if(!on){box.rpm*=Math.exp(-dt/.35);box.gear=1}else box.step(dt,v,load,neutral&&!live&&!app);
+  let v,load,br=0;const app=ext&&now()-ext.t<2;
+  if(app){v=ext.v;load=ext.load;br=ext.br??brakeOf(av,SENS[sens])}else if(live){const o=fus.step(now(),dt);v=o.v;load=o.load;br=o.brake}else{car.step(dt,neutral?0:gas,brake);v=car.v;load=gas;br=v>.3?brake:0}
+  if(!on){box.rpm*=Math.exp(-dt/.35);box.gear=1}else box.step(dt,v,load,neutral&&!live&&!app,br);
   const free=neutral&&!live&&!app;ease(dt,v,load,free);
-  box.v=v;box.l=load;post({v:on?calm:0,rpm:Math.max(1,box.rpm),load:on?(isW(R)&&R.gears===1?load:box.out):0,sp:free?load*28:v})},16);
+  box.v=v;box.l=load;box.br=br;post({v:on?calm:0,rpm:Math.max(1,box.rpm),load:on?(isW(R)&&R.gears===1?load:box.out):0,sp:free?load*28:v,br:on?br:0})},16);
 function draw(){const rpm=on?box.rpm+(still?0:Math.sin(performance.now()/60)*6):box.rpm,a=A0+(A1-A0)*Math.min(max,rpm/1000)/max;
   $('needle')?.setAttribute('transform',`rotate(${a.toFixed(2)} 200 200)`);
   const g=!on?'Off':neutral&&!live?'N':(box.v<.3&&box.l<.02)?'N':R.lay==='horse'?(box.v<2.5?'Walk':box.v<8.9?'Trot':box.v<18?'Canter':'Gallop'):R.gears===1?'D':box.gear,s=Math.round((box.v||0)*(mph?2.237:3.6)),k=g+'|'+s+mph;
@@ -549,7 +573,7 @@ function draw(){const rpm=on?box.rpm+(still?0:Math.sin(performance.now()/60)*6):
     if($('rod')&&!still)$('rod').setAttribute('transform',`translate(${(9*Math.cos(vp*63)).toFixed(1)} ${(9*Math.sin(vp*63)).toFixed(1)})`);
     if(R.lay==='horse'&&!still){const h=document.querySelectorAll('.hf'),k=on&&box.v>.25?(n*(1+box.v*.05)*4|0)%4:-1;h.forEach((e,i)=>e.style.stroke=i===k?'var(--fire)':'')}}
   if(live){const u=mph?2.237:3.6,A=fus.a,known=fus.conf>=1,g=rate(nG),m=rate(nM),pc=Math.min(99,fus.prog*100|0);
-    $('s1').textContent=(fus.v*u).toFixed(0)+(mph?' mph':' km/h');$('s2').textContent=(A>0?'+':'')+A.toFixed(1).replace('-0.0','0.0');$('s2l').textContent=A>.25?'Speeding up':A<-.25?'Slowing down':'Steady';
+    $('s1').textContent=(fus.v*u).toFixed(0)+(mph?' mph':' km/h');$('s2').textContent=(A>0?'+':'')+A.toFixed(1).replace('-0.0','0.0');$('s2l').textContent=box.br>.1?'Braking':A>.25?'Speeding up':A<-.25?'Slowing down':'Steady';
     $('s3').textContent=known?'Learned':pc+'%';$('s3l').textContent=known?'Forward direction':'Learning forward';
     $('health').textContent=`GPS ${g>0?'working':'waiting'}, motion sensor ${m>5?'working':'not available'}.`;
     $('sub').textContent=`Live drive. ${!g?'Waiting for GPS.':known||m<5?'Following your car.':'Following your car, learning forward '+pc+'%.'}`}
