@@ -425,7 +425,7 @@ function dec(s){const m=/s2-([0-9a-z]{26})-?([0-9a-f]*)/.exec(String(s))||/s1-([
 
 <script id="ui">
 {
-const VERSION='2026-12-24d';
+const VERSION='2026-12-24e';
 const $=i=>document.getElementById(i),NS='http://www.w3.org/2000/svg',still=matchMedia('(prefers-reduced-motion:reduce)').matches;
 const store={get(k,d){try{return JSON.parse(localStorage.getItem(k))??d}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
 const KN=[['depth','Exhaust length','Short, bright','Long, deep'],['open','Muffler','Quiet','Wide open'],['rasp','Rasp','Smooth','Raw'],['rough','Lumpiness','Even','Lumpy'],
@@ -587,7 +587,7 @@ let freezes=[],hides=0;
 let prev=performance.now(),vp=0,shown='',calm=1,easy=0,av=0,lv=0,trip=0,halt=0;
 $('calm').checked=store.get('ss-calm',true)!==false;$('calm').onchange=()=>store.set('ss-calm',$('calm').checked);
 const MARKS=[[0,0],[60,90],[80,110],[100,130]],BON={space:['a warp charge','a jump to hyperspace'],boat:['seagulls','a leap, a splash and the horn'],taxi:['the meter goes wild','a cash jackpot'],tuk:['a musical horn','the full horn solo'],train:['two long whistles','whistle and bell together'],horse:['a whinny','a cowboy shout and a whip crack'],jet:['cabin chime and afterburner','a sonic boom'],pixel:['level up','star power'],car:['a volley of exhaust pops','nitrous and a cheering crowd']};
-let mark=store.get('ss-marks',3);if(!MARKS[mark])mark=3;let armed=[true,true],hold=0;
+let mark=store.get('ss-marks',2);if(!MARKS[mark])mark=2;let armed=[true,true],hold=0;
 const ms=k=>mph?Math.round(k/1.609):k;
 function marks(){const u=mph?' mph':' km/h';[...$('marks').children].forEach((b,i)=>{b.textContent=i?ms(MARKS[i][0])+' and '+ms(MARKS[i][1])+u:'Off';b.setAttribute('aria-pressed',i===mark)});
   const t=BON[R.lay]||BON.car,m=MARKS[mark];$('bonus').textContent=(m[0]?`At ${ms(m[0])}${u}: ${t[0]}. At ${ms(m[1])}${u}: ${t[1]}. `:`First: ${t[0]}. Second: ${t[1]}. `)+'Stay within the speed limit, and pick a lower pair for slower roads.'}
